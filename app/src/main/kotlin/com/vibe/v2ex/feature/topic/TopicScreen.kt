@@ -72,7 +72,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -831,33 +833,34 @@ private fun TopicCard(
             }
 
             // 楼主附言：左侧 accent 竖线 + 「楼主 … 补充」标头（网页抓取，API 不返回）。
+            // 竖线用 drawBehind 画：附言里可能有图片（BoxWithConstraints），
+            // 不能用 IntrinsicSize 撑高，否则 SubcomposeLayout 被问固有尺寸直接崩（#13）。
+            val appendBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
             appends.forEach { append ->
-                Row(
+                Column(
                     modifier = Modifier
                         .padding(top = 14.dp)
-                        .height(IntrinsicSize.Min),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(2.5.dp)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                    )
-                    Column(modifier = Modifier.padding(start = 12.dp)) {
-                        Text(
-                            text = append.append.let { item ->
-                                "楼主 ${relativeTimeText(item.createdAt).ifBlank { item.timeLabel }.ifBlank { "补充" }} 补充"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (append.blocks.isNotEmpty()) {
-                            ContentBlocksView(
-                                blocks = append.blocks,
-                                textStyle = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(top = 6.dp),
+                        .drawBehind {
+                            drawRect(
+                                color = appendBarColor,
+                                size = Size(2.5.dp.toPx(), size.height),
                             )
                         }
+                        .padding(start = 14.5.dp),
+                ) {
+                    Text(
+                        text = append.append.let { item ->
+                            "楼主 ${relativeTimeText(item.createdAt).ifBlank { item.timeLabel }.ifBlank { "补充" }} 补充"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (append.blocks.isNotEmpty()) {
+                        ContentBlocksView(
+                            blocks = append.blocks,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
                     }
                 }
             }
