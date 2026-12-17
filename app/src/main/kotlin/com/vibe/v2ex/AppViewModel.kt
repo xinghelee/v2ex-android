@@ -1,5 +1,6 @@
 package com.vibe.v2ex
 
+import com.vibe.v2ex.data.mission.DailyMissionRunner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vibe.v2ex.data.datastore.AppTheme
@@ -50,6 +51,7 @@ class AppViewModel @Inject constructor(
     private val autoOfflineCoordinator: AutoOfflineCoordinator,
     private val moderationStore: ModerationStore,
     private val unreadNotificationsStore: UnreadNotificationsStore,
+    private val dailyMissionRunner: DailyMissionRunner,
 ) : ViewModel() {
     private var foregroundRefreshJob: Job? = null
     private val appearance = combine(
@@ -96,6 +98,8 @@ class AppViewModel @Inject constructor(
     /** Imports website-authoritative block/read state whenever the app becomes active. */
     fun onForeground() {
         moderationStore.syncSessionIdentity()
+        // 自动签到的兜底：后台任务被系统压住时，打开 App 就补签（关着开关时直接跳过）。
+        dailyMissionRunner.launch(DailyMissionRunner.Trigger.FOREGROUND)
         foregroundRefreshJob?.cancel()
         foregroundRefreshJob = viewModelScope.launch {
             supervisorScope {

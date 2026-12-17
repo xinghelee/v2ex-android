@@ -61,6 +61,19 @@ data class NotificationPushSettings(
     }
 }
 
+/**
+ * 每日自动签到。默认关：会在后台用网页会话访问 V2EX，只能由用户主动打开。
+ * [donePeriod] 是最近一次确认「已领取」的时段键（见 DailyMissionPeriod），
+ * [lastMessage] 是给设置页看的最近一次结果，[failureNotifiedPeriod] 防止同一时段反复发失败通知。
+ */
+data class AutoCheckinSettings(
+    val enabled: Boolean = false,
+    val donePeriod: String? = null,
+    val lastAttemptAt: Long = 0L,
+    val lastMessage: String? = null,
+    val failureNotifiedPeriod: String? = null,
+)
+
 @Singleton
 class SettingsDataStore @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -90,6 +103,11 @@ class SettingsDataStore @Inject constructor(
         val NOTIFICATION_PUSH_ENABLED = booleanPreferencesKey("notification_push_enabled")
         val NOTIFICATION_PUSH_INTERVAL = intPreferencesKey("notification_push_interval_minutes")
         val NOTIFICATION_PUSH_LAST_SEEN_ID = longPreferencesKey("notification_push_last_seen_id")
+        val AUTO_CHECKIN_ENABLED = booleanPreferencesKey("auto_checkin_enabled")
+        val AUTO_CHECKIN_DONE_PERIOD = stringPreferencesKey("auto_checkin_done_period")
+        val AUTO_CHECKIN_LAST_ATTEMPT_AT = longPreferencesKey("auto_checkin_last_attempt_at")
+        val AUTO_CHECKIN_LAST_MESSAGE = stringPreferencesKey("auto_checkin_last_message")
+        val AUTO_CHECKIN_FAILURE_NOTIFIED_PERIOD = stringPreferencesKey("auto_checkin_failure_notified_period")
     }
 
     val theme: Flow<AppTheme> = context.settingsDataStore.data.map { prefs ->
@@ -157,6 +175,16 @@ class SettingsDataStore @Inject constructor(
         )
     }
 
+    val autoCheckin: Flow<AutoCheckinSettings> = context.settingsDataStore.data.map { prefs ->
+        AutoCheckinSettings(
+            enabled = prefs[Keys.AUTO_CHECKIN_ENABLED] ?: false,
+            donePeriod = prefs[Keys.AUTO_CHECKIN_DONE_PERIOD],
+            lastAttemptAt = prefs[Keys.AUTO_CHECKIN_LAST_ATTEMPT_AT] ?: 0L,
+            lastMessage = prefs[Keys.AUTO_CHECKIN_LAST_MESSAGE],
+            failureNotifiedPeriod = prefs[Keys.AUTO_CHECKIN_FAILURE_NOTIFIED_PERIOD],
+        )
+    }
+
     /** 用户选的桌面图标（AppIcon 枚举名）。真正切 activity-alias 的动作等 App 退到后台再做。 */
     val appIcon: Flow<String?> =
         context.settingsDataStore.data.map { it[Keys.APP_ICON] }
@@ -197,6 +225,22 @@ class SettingsDataStore @Inject constructor(
         context.settingsDataStore.edit { it[Keys.NOTIFICATION_PUSH_ENABLED] = enabled }
     suspend fun setNotificationPushInterval(minutes: Int) =
         context.settingsDataStore.edit { it[Keys.NOTIFICATION_PUSH_INTERVAL] = minutes }
+
+    suspend fun setAutoCheckinEnabled(enabled: Boolean) =
+        context.settingsDataStore.edit { it[Keys.AUTO_CHECKIN_ENABLED] = enabled }
+
+    /** 记一次签到尝试。[donePeriod] 非空 = 这个时段已确认领取；[failureNotifiedPeriod] 非空 = 已为该时段发过失败通知。 */
+    suspend fun recordAutoCheckin(
+        attemptAt: Long,
+        message: String,
+        donePeriod: String? = null,
+        failureNotifiedPeriod: String? = null,
+    ) = context.settingsDataStore.edit {
+        it[Keys.AUTO_CHECKIN_LAST_ATTEMPT_AT] = attemptAt
+        it[Keys.AUTO_CHECKIN_LAST_MESSAGE] = message
+        donePeriod?.let { period -> it[Keys.AUTO_CHECKIN_DONE_PERIOD] = period }
+        failureNotifiedPeriod?.let { period -> it[Keys.AUTO_CHECKIN_FAILURE_NOTIFIED_PERIOD] = period }
+    }
 
     /** 只增不减：通知页和 Worker 都会调用，谁看到的更新就以谁为准。 */
     suspend fun raiseNotificationPushLastSeenId(id: Long) =

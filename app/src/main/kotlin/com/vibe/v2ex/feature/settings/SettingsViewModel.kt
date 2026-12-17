@@ -1,5 +1,7 @@
 package com.vibe.v2ex.feature.settings
 
+import com.vibe.v2ex.data.datastore.AutoCheckinSettings
+import com.vibe.v2ex.data.mission.DailyMissionRunner
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -49,6 +51,9 @@ data class SettingsUiState(
     val encryptedDnsResolverLabel: String = DohResolver.Auto.label,
     val notificationPushEnabled: Boolean = false,
     val notificationPushIntervalMinutes: Int = NotificationPushSettings.DEFAULT_INTERVAL_MINUTES,
+    val autoCheckinEnabled: Boolean = false,
+    /** 最近一次自动签到的结果，如「已签到，领取 20 铜币 · 12-17 09:30」。 */
+    val autoCheckinStatus: String? = null,
     val appIcon: AppIcon = AppIcon.BUBBLES,
     /** 离线缓存占用：正文快照（JSON 字节近似值）+ 图片磁盘缓存，供「清空缓存」行展示。 */
     val cacheByteSize: Long = 0,
@@ -72,6 +77,7 @@ class SettingsViewModel @Inject constructor(
     private val autoOfflineCoordinator: AutoOfflineCoordinator,
     private val followedNodesStore: FollowedNodesStore,
     private val secureStore: SecureStore,
+    private val dailyMissionRunner: DailyMissionRunner,
 ) : ViewModel() {
     private data class Appearance(
         val theme: AppTheme,
@@ -135,6 +141,7 @@ class SettingsViewModel @Inject constructor(
         val encryptedDns: EncryptedDnsSettings,
         val notificationPush: NotificationPushSettings,
         val appIcon: AppIcon,
+        val autoCheckin: AutoCheckinSettings = AutoCheckinSettings(),
     )
 
     private val toggles = combine(
@@ -145,7 +152,7 @@ class SettingsViewModel @Inject constructor(
         settingsDataStore.appIcon,
     ) { communityPulse, liquidGlass, encryptedDns, notificationPush, appIcon ->
         Toggles(communityPulse, liquidGlass, encryptedDns, notificationPush, AppIcon.fromName(appIcon))
-    }
+    }.combine(settingsDataStore.autoCheckin) { toggles, autoCheckin -> toggles.copy(autoCheckin = autoCheckin) }
 
     private val refreshSession = MutableStateFlow(0)
 
@@ -173,6 +180,8 @@ class SettingsViewModel @Inject constructor(
             encryptedDnsResolverLabel = DohResolver.fromKey(toggles.encryptedDns.resolverKey).label,
             notificationPushEnabled = toggles.notificationPush.enabled,
             notificationPushIntervalMinutes = toggles.notificationPush.intervalMinutes,
+            autoCheckinEnabled = toggles.autoCheckin.enabled,
+            autoCheckinStatus = toggles.autoCheckin.lastMessage,
             appIcon = toggles.appIcon,
             cacheByteSize = offline.topicBytes + imageCacheBytes(),
             offlineTopicCount = offline.topicCount,
@@ -218,6 +227,12 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsDataStore.setNotificationPushEnabled(enabled) }
 
     /** 15 → 30 → 60 循环，和行距那一行同一种交互。 */
+    /** 打开时立即试一次，不必等下一次回到前台或后台任务。 */
+    fun setAutoCheckinEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsDataStore.setAutoCheckinEnabled(enabled)
+        if (enabled) dailyMissionRunner.launch(DailyMissionRunner.Trigger.MANUAL)
+    }
+
     fun cycleNotificationPushInterval() = viewModelScope.launch {
         val options = NotificationPushSettings.INTERVAL_OPTIONS
         val current = uiState.value.notificationPushIntervalMinutes

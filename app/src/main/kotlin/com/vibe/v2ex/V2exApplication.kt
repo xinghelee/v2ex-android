@@ -15,6 +15,7 @@ import coil3.request.allowRgb565
 import coil3.request.crossfade
 import coil3.request.maxBitmapSize
 import coil3.size.Size
+import com.vibe.v2ex.data.mission.DailyMissionScheduler
 import com.vibe.v2ex.data.push.NotificationPushScheduler
 import com.vibe.v2ex.diagnostics.CrashLog
 import dagger.Lazy
@@ -41,6 +42,9 @@ class V2exApplication : Application(), SingletonImageLoader.Factory, Configurati
     @Inject
     lateinit var notificationPushScheduler: NotificationPushScheduler
 
+    @Inject
+    lateinit var dailyMissionScheduler: DailyMissionScheduler
+
     /** WorkManager 的 Worker 由 Hilt 构造（清单里已关掉默认初始化器）。 */
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -50,6 +54,7 @@ class V2exApplication : Application(), SingletonImageLoader.Factory, Configurati
         // 未捕获异常先落盘再交给系统处理，用户下次启动能从「设置 → 关于 → 崩溃日志」拿到堆栈。
         CrashLog.install(this)
         notificationPushScheduler.start()
+        dailyMissionScheduler.start()
     }
 
     /**

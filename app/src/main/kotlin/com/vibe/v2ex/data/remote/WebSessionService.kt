@@ -1,6 +1,10 @@
 package com.vibe.v2ex.data.remote
 
 import com.vibe.v2ex.data.datastore.SecureStore
+import com.vibe.v2ex.data.mission.DailyMissionException
+import com.vibe.v2ex.data.mission.DailyMissionPage
+import com.vibe.v2ex.data.mission.DailyMissionParser
+import com.vibe.v2ex.data.mission.DailyMissionResult
 import com.vibe.v2ex.data.model.Topic
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -506,6 +510,80 @@ class WebSessionService @Inject constructor(
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("$action failed: ${response.code}")
             }
+        }
+    }
+
+    /**
+     * 领每日登录奖励：读 `/mission/daily`，没领就按页面上的领取链接请求一次，再读回确认。
+     * 不以领取请求的 HTTP 状态为准 —— 只有重新读到「已领取」才算成功。
+     *
+     * [userAgent] 必须传 WebView 的真实 UA：领取地址有 Cloudflare 规则，OkHttp 默认 UA 会被挑战拦下，
+     * 而网页登录拿到的 `cf_clearance` 也是和 WebView 的 UA 绑定的。
+     */
+    suspend fun claimDailyMission(userAgent: String?): Result<DailyMissionResult> = withContext(Dispatchers.IO) {
+        try {
+            val first = readDailyMission(userAgent)
+            val claimable = when (first) {
+                is DailyMissionPage.Claimed -> return@withContext Result.success(
+                    DailyMissionResult.AlreadyClaimed(first.streakDays),
+                )
+                is DailyMissionPage.Claimable -> first
+                else -> error("unreachable")
+            }
+            val redeem = executeSessionGet(
+                "/mission/daily/redeem?once=${claimable.once}",
+                userAgent = userAgent,
+                refererPath = "/mission/daily",
+            )
+            if (redeem.code >= 500) throw DailyMissionException("V2EX 服务暂时不可用，稍后自动重试", transient = true)
+            when (val after = readDailyMission(userAgent)) {
+                is DailyMissionPage.Claimed ->
+                    Result.success(DailyMissionResult.Redeemed(claimable.coins, after.streakDays))
+                else -> throw DailyMissionException("领取后页面仍显示未领取，请稍后在网页上确认", transient = false)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: DailyMissionException) {
+            Result.failure(error)
+        } catch (_: CloudflareChallengeException) {
+            Result.failure(DailyMissionException("被 Cloudflare 安全验证拦截，打开 App 浏览一下或更换线路后会再试", transient = false))
+        } catch (_: java.io.IOException) {
+            Result.failure(DailyMissionException("网络连接失败，稍后自动重试", transient = true))
+        } catch (_: Throwable) {
+            Result.failure(DailyMissionException("签到失败，稍后自动重试", transient = true))
+        }
+    }
+
+    /** 返回 [DailyMissionPage.Claimed] 或 [DailyMissionPage.Claimable]，其余情况直接抛出。 */
+    private fun readDailyMission(userAgent: String?): DailyMissionPage {
+        val page = executeSessionGet("/mission/daily", userAgent)
+        if (page.code >= 500) throw DailyMissionException("V2EX 服务暂时不可用，稍后自动重试", transient = true)
+        return when (val parsed = DailyMissionParser.parse(page.html, page.finalPath)) {
+            DailyMissionPage.SignedOut ->
+                throw DailyMissionException("网页会话已失效，请重新网页登录 V2EX", transient = false)
+            DailyMissionPage.Unknown ->
+                throw DailyMissionException("签到页面无法识别（HTTP ${page.code}），请在网页上手动签到", transient = false)
+            else -> parsed
+        }
+    }
+
+    /** 走带会话 cookie 的主客户端（和回复、收藏同一条链路），落点和正文一起返回。 */
+    private fun executeSessionGet(path: String, userAgent: String?, refererPath: String? = null): WebsiteHttpPage {
+        val request = Request.Builder()
+            .url(BASE + path)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .apply {
+                userAgent?.takeIf(String::isNotBlank)?.let { header("User-Agent", it) }
+                refererPath?.let { header("Referer", BASE + it) }
+            }
+            .build()
+        return okHttpClient.newCall(request).execute().use { response ->
+            WebsiteHttpPage(
+                code = response.code,
+                finalPath = response.request.url.encodedPath,
+                finalUrl = response.request.url.toString(),
+                html = response.body.string(),
+            )
         }
     }
 

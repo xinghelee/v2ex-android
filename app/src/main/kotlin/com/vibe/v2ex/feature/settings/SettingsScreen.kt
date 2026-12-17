@@ -225,6 +225,42 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        SectionHeader("每日签到")
+        V2Card(modifier = Modifier.padding(horizontal = 16.dp)) {
+            // 通知只用来提醒失败：没给权限也照样签到，所以不管授权结果都打开开关。
+            val checkinPermission = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission(),
+            ) { viewModel.setAutoCheckinEnabled(true) }
+            SwitchRow(
+                label = "自动签到",
+                subtitle = when {
+                    !uiState.isWebSessionActive -> "需要先在「账号与登录」网页登录 V2EX"
+                    uiState.autoCheckinEnabled -> uiState.autoCheckinStatus ?: "已开启，正在签到…"
+                    else -> "每天自动领取 V2EX 每日登录奖励"
+                },
+                checked = uiState.autoCheckinEnabled,
+                enabled = uiState.isWebSessionActive,
+                onCheckedChange = { on ->
+                    val needsPermission = on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+                    if (needsPermission) {
+                        checkinPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        viewModel.setAutoCheckinEnabled(on)
+                    }
+                },
+            )
+            Text(
+                text = "打开 App 时和后台定时任务都会尝试签到，签过的当天不再重复访问。" +
+                    "部分手机系统会限制后台任务，这时以打开 App 时补签为准。失败（如网页登录失效）时发一条通知。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
         SectionHeader("主题")
         ThemeTiles(selected = uiState.darkMode, onSelect = viewModel::setDarkMode)
 
